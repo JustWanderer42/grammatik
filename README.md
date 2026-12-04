@@ -22,3 +22,7 @@ Plain JavaScript and Firebase (Hosting, Firestore, Auth). No build step.
 ```bash
 firebase deploy --only hosting
 ```
+
+## Credits
+
+Created by [JustWanderer42](https://github.com/JustWanderer42), built with [Claude](https://claude.com/claude-code).
