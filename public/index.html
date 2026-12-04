@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Grammatik</title>
+<meta name="description" content="German grammar trainer: tenses, cases, declensions and the 500 most common words.">
+<meta name="theme-color" content="#4b2453">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Grammatik">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="view" class="view"></main>
+<nav class="tabbar" id="tabbar">
+  <a href="#/" data-tab="home"><span class="ti">🏡</span><span>Today</span></a>
+  <a href="#/verbs" data-tab="verbs"><span class="ti">🔤</span><span>Verbs</span></a>
+  <a href="#/grammar" data-tab="grammar"><span class="ti">📚</span><span>Grammar</span></a>
+  <a href="#/words" data-tab="words"><span class="ti">📝</span><span>Words</span></a>
+  <a href="#/progress" data-tab="progress"><span class="ti">🌱</span><span>Progress</span></a>
+</nav>
+<div id="overlay"></div>
+<div id="sheet-root"></div>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
