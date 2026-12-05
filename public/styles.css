@@ -58,9 +58,9 @@ i { color: var(--mocha); }
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
 .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 0; text-decoration: none;
   color: var(--ink-3); font-size: 11px; font-weight: 600; border-radius: 12px; }
-.tabbar a .ti { font-size: 22px; filter: grayscale(1) opacity(.6); transition: transform .15s; }
+.tabbar a .ti { width: 24px; height: 24px; opacity: .55; transition: transform .15s, opacity .15s; }
 .tabbar a.on { color: var(--plum); }
-.tabbar a.on .ti { filter: none; transform: translateY(-1px) scale(1.08); }
+.tabbar a.on .ti { opacity: 1; stroke-width: 2; transform: translateY(-1px) scale(1.08); }
 body.practising .tabbar { display: none; }
 
 /* headings */
