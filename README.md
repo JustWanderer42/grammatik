@@ -8,6 +8,7 @@ A German grammar trainer web app (installable on iPhone and Android) for memoris
 - 36 grammar topics with drills and explanations
 - Declension trainer: article + adjective + noun in all four cases
 - Words test with the 500 most common German words, in both directions, plus a level check
+- Sentences test: 240 everyday sentences in 6 levels to translate German ⇄ English, with near-misses marked and self-grading
 - Practice modes: typing, multiple choice, flip cards and fill-in sentences
 - Spaced repetition; progress synced across devices with Google sign-in
 

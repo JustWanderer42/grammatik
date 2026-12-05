@@ -8,6 +8,7 @@ import { TOPICS, TOPIC, CATEGORIES } from "./grammar.js";
 import * as DC from "./decl.js";
 import { WORDS, WORD, BANDS, acceptedEn, acceptedDe } from "./words.js";
 import * as S from "./store.js";
+import { SENTENCES, SENT, LEVELS, LEVEL } from "./sentences.js";
 
 // ───────── helpers
 const $ = s => document.querySelector(s);
@@ -42,6 +43,8 @@ const declIds = () => {
 };
 const wordIds = (dir, [a, b] = [0, 500]) => WORDS.slice(a, b).map(w => (dir === "en-de" ? "x" : "w") + w.id.slice(1));
 const wordOf = id => WORD["w" + id.slice(1)];
+const sentIds = (dir, level = 0) => SENTENCES.filter(s => !level || s.level === level).map(s => (dir === "en-de" ? "t:" : "s:") + s.id);
+const isSent = item => item.kind === "s" || item.kind === "t";
 
 function itemFromId(id) {
   const kind = id[0];
@@ -61,6 +64,11 @@ function itemFromId(id) {
     const adj = pick(DC.ADJS), noun = DC.randomNoun(g);
     const r = DC.decline(det, g, c, adj, noun);
     return r ? { id, kind, det, g, c, adj, noun, a: r.a, d: r.d, x: declHint(det, g, c) } : null;
+  }
+  if (kind === "s" || kind === "t") {
+    const s = SENT[id.slice(2)];
+    if (!s) return null;
+    return kind === "s" ? { id, kind, s, a: s.en, d: s.en[0] } : { id, kind, s, a: s.de, d: s.de[0] };
   }
   if (kind === "w" || kind === "x") {
     const w = wordOf(id);
@@ -98,7 +106,61 @@ function checkEn(input, accepted) {
   const tries = [input, ...input.split(/[,;/]/)].map(normEn).filter(Boolean);
   return tries.some(t => acc.includes(t)) ? "ok" : "no";
 }
-const checkItem = (item, val) => (item.kind === "w" ? checkEn(val, item.a) : check(val, item.a));
+const checkItem = (item, val) => (isSent(item) ? checkSent(val, item.a, item.kind === "s").r : item.kind === "w" ? checkEn(val, item.a) : check(val, item.a));
+
+// ───────── whole-sentence checking: exact match after normalising, otherwise "close"/"no" and the learner decides
+const CONTR = { "i'm": "i am", "you're": "you are", "he's": "he is", "she's": "she is", "it's": "it is", "that's": "that is", "there's": "there is",
+  "what's": "what is", "where's": "where is", "who's": "who is", "here's": "here is", "we're": "we are", "they're": "they are", "i've": "i have", "you've": "you have",
+  "we've": "we have", "they've": "they have", "i'd": "i would", "you'd": "you would", "he'd": "he would", "she'd": "she would", "we'd": "we would", "they'd": "they would",
+  "i'll": "i will", "you'll": "you will", "he'll": "he will", "she'll": "she will", "it'll": "it will", "we'll": "we will", "they'll": "they will",
+  "don't": "do not", "doesn't": "does not", "didn't": "did not", "isn't": "is not", "aren't": "are not", "wasn't": "was not", "weren't": "were not",
+  "haven't": "have not", "hasn't": "has not", "hadn't": "had not", "won't": "will not", "can't": "can not", "cannot": "can not", "couldn't": "could not",
+  "shouldn't": "should not", "wouldn't": "would not", "mustn't": "must not", "let's": "let us", "weather's": "weather is", "mum": "mother", "mom": "mother",
+  im: "i am", ive: "i have", youre: "you are", theyre: "they are", thats: "that is", whats: "what is", dont: "do not", doesnt: "does not",
+  didnt: "did not", isnt: "is not", arent: "are not", wasnt: "was not", werent: "were not", havent: "have not", hasnt: "has not", cant: "can not",
+  couldnt: "could not", shouldnt: "should not", wouldnt: "would not", wont: "will not" };
+const sentNorm = (s, en) => {
+  const x = norm(s).replace(/[.,!?;:…()]/g, " ").replace(/\s+/g, " ").trim();
+  return en ? x.split(" ").map(w => CONTR[w] || w).join(" ").replace(/'/g, "") : x.replace(/-/g, " ").replace(/\s+/g, " ");
+};
+function editSim(a, b) { // word-level similarity 0..1
+  const A = a.split(" "), B = b.split(" ");
+  const d = Array.from({ length: A.length + 1 }, (_, i) => [i, ...Array(B.length).fill(0)]);
+  for (let j = 1; j <= B.length; j++) d[0][j] = j;
+  for (let i = 1; i <= A.length; i++) for (let j = 1; j <= B.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1));
+  return 1 - d[A.length][B.length] / Math.max(A.length, B.length);
+}
+function checkSent(input, accepted, en) {
+  const x = sentNorm(input, en), acc = accepted.map(a => sentNorm(a, en));
+  if (acc.includes(x)) return { r: "ok", best: accepted[acc.indexOf(x)] };
+  if (!en && acc.some(a => translit(a) === translit(x))) return { r: "ok", best: accepted[acc.findIndex(a => translit(a) === translit(x))] }; // ae/oe/ue/ss are fine
+  if (!en && acc.some(a => plain(a) === plain(x))) return { r: "accent", best: accepted[acc.findIndex(a => plain(a) === plain(x))] };
+  const sims = acc.map(a => editSim(plain(x), plain(a)));
+  const i = sims.indexOf(Math.max(...sims));
+  return { r: sims[i] >= 0.75 ? "close" : "no", best: accepted[i] };
+}
+// the model answer with the words the learner missed highlighted
+function diffHtml(given, target, en) {
+  const toks = w => plain(sentNorm(w, en)).split(" ").filter(Boolean);
+  const g = toks(given), words = target.split(/\s+/), t = [], owner = [];
+  words.forEach((w, i) => toks(w).forEach(x => { t.push(x); owner.push(i); }));
+  const L = Array.from({ length: g.length + 1 }, () => Array(t.length + 1).fill(0));
+  for (let i = g.length - 1; i >= 0; i--) for (let j = t.length - 1; j >= 0; j--) L[i][j] = g[i] === t[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const hit = new Set();
+  for (let i = 0, j = 0; i < g.length && j < t.length;) { if (g[i] === t[j]) { hit.add(j); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++; }
+  const missed = new Set(owner.filter((o, j) => !hit.has(j)));
+  return words.map((w, i) => (missed.has(i) ? `<mark class="miss">${esc(w)}</mark>` : esc(w))).join(" ");
+}
+function sentFeedback(item, r, val) {
+  const { best } = checkSent(val, item.a, item.kind === "s");
+  const others = item.a.filter(a => a !== best).slice(0, 2);
+  const title = r === "accent" ? "Almost – watch the umlauts" : r === "close" ? "Very close" : "Compare with the model answer";
+  return `<div class="fb ${r === "no" ? "no" : "acc"}"><h3>${title}</h3><div class="right">${diffHtml(val, best, item.kind === "s")}</div>
+    ${others.length ? `<div class="x">Also right: ${others.map(esc).join(" · ")}</div>` : ""}
+    <div class="x">Same meaning as yours? Then count it as right.</div></div>`;
+}
+
 
 // ───────── sentence templates for "Sentences" mode (subject first, so the whole verb form fills the gap)
 const SUBJ = ["ich", "du", "er", "wir", "ihr", "sie"];
@@ -142,6 +204,10 @@ function distractors(item) {
   } else if (item.kind === "w" || item.kind === "x") {
     const near = shuffle(WORDS.filter(w => w !== item.w && w.kind === item.w.kind && Math.abs(w.rank - item.w.rank) < 120));
     near.forEach(w => pool.push(item.kind === "w" ? w.en : w.de));
+  } else if (isSent(item)) {
+    const len = x => x.en[0].split(" ").length, L = len(item.s);
+    const near = shuffle(SENTENCES.filter(x => x !== item.s && x.level === item.s.level)).sort((a, b) => Math.abs(len(a) - L) - Math.abs(len(b) - L)).slice(0, 8);
+    shuffle(near).forEach(x => pool.push(item.kind === "s" ? x.en[0] : x.de[0]));
   }
   const out = [], seen = new Set(right);
   for (const x of pool) { if (!x) continue; const n = norm(x); if (!seen.has(n)) { seen.add(n); out.push(x); } if (out.length >= 3) break; }
@@ -211,9 +277,9 @@ function showWelcome() {
 // ───────── router
 const routes = {
   "": viewHome, verbs: viewVerbs, verb: viewVerb, tense: viewTense, grammar: viewGrammar,
-  topic: viewTopic, decl: viewDecl, words: viewWords, progress: viewProgress, struggling: viewStruggling,
+  topic: viewTopic, decl: viewDecl, words: viewWords, sentences: viewSentences, progress: viewProgress, struggling: viewStruggling,
 };
-const TAB_OF = { "": "home", verbs: "verbs", verb: "verbs", tense: "verbs", grammar: "grammar", topic: "grammar", decl: "grammar", words: "words", progress: "progress", struggling: "progress" };
+const TAB_OF = { "": "home", verbs: "verbs", verb: "verbs", tense: "verbs", grammar: "grammar", topic: "grammar", decl: "grammar", words: "words", sentences: "words", progress: "progress", struggling: "progress" };
 function render() {
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   const fn = routes[name] || viewHome;
@@ -244,7 +310,7 @@ function nextTopic() {
   return TOPICS.find(t => knownPct(countLevels(t.items.map(i => i.id))) < 70);
 }
 function dueIds() { const now = Date.now(); return Object.keys(S.all()).filter(id => S.isDue(id, now) && itemFromIdCheap(id)).sort((a, b) => S.get(a).d - S.get(b).d); }
-const itemFromIdCheap = id => !/^[vgdwx]:/.test(id) ? false : id[0] === "w" || id[0] === "x" ? !!wordOf(id) : true;
+const itemFromIdCheap = id => !/^[vgdwxst]:/.test(id) ? false : id[0] === "w" || id[0] === "x" ? !!wordOf(id) : id[0] === "s" || id[0] === "t" ? !!SENT[id.slice(2)] : true;
 
 function viewHome() {
   const done = S.log()[S.today()] || 0, goal = S.settings().goal;
@@ -283,6 +349,8 @@ function viewHome() {
     <button class="card tile" data-act="words-test"><div class="em">📝</div><h3>Words test</h3><p>Top 500 words</p></button>
     <a class="card tile" href="#/decl"><div class="em">🧩</div><h3>Declension</h3><p>einem neuen Wagen & co.</p></a>
     <button class="card tile" data-act="irregular"><div class="em">🌪️</div><h3>Strong verbs</h3><p>Only the irregular forms</p></button>
+    <button class="card tile" data-act="sent-test"><div class="em">🗣️</div><h3>Sentences test</h3><p>Translate German ⇄ English</p></button>
+    <a class="card tile" href="#/sentences"><div class="em">📖</div><h3>Sentence list</h3><p>240 sentences in 6 levels</p></a>
     <button class="card tile" data-act="level-check"><div class="em">📏</div><h3>Level check</h3><p>How many of the 500 do you know?</p></button>
     <button class="card tile" data-act="weak" ${weak ? "" : "disabled"}><div class="em">🩹</div><h3>Weak spots</h3><p>${weak} things to fix</p></button>
   </div>
@@ -455,6 +523,7 @@ function viewWords() {
   return `<div class="top"><div><h1>Words</h1><div class="sub">The 500 most common German words</div></div></div>
   <div class="card hero"><div class="row"><div class="grow"><h2>📝 Words test</h2><p>${c1[3] + c1[4]} known German → English · ${c2[3] + c2[4]} known English → German</p></div><div class="ring" style="--p:${knownPct(c1)}"><div>${knownPct(c1)}%</div></div></div>
     <div class="btn-row"><button class="btn white" data-act="words-test">Start a test</button><button class="btn small" style="background:rgba(255,255,255,.18);color:#fff" data-act="level-check">Level check</button></div></div>
+  <a class="card tile row" href="#/sentences"><div class="em">🗣️</div><div class="grow"><h3 style="margin:0">Sentences test</h3><p>Translate whole sentences, German ⇄ English</p></div><span class="chev">›</span></a>
   <div class="seg"><button class="${wordDir === "de-en" ? "on" : ""}" data-act="wdir" data-v="de-en">German → English</button><button class="${wordDir === "en-de" ? "on" : ""}" data-act="wdir" data-v="en-de">English → German</button></div>
   <input class="search" id="wq" placeholder="Search… (German or English)" value="${esc(wordQuery)}" autocomplete="off" autocapitalize="off">
   <div class="chips">${bands.map(([k, n]) => `<button class="chip ${wordBand === k ? "on" : ""}" data-act="wband" data-v="${k}">${n}</button>`).join("")}</div>
@@ -490,6 +559,46 @@ function drawWordsConfig() {
     <button class="btn block" data-act="wcfg-go">Start · ${Math.min(wcfg.n, ids.length)} words</button></div>`;
 }
 
+// ───────── sentences
+let sentDir = "de-en", sentLevel = 0;
+function viewSentences() {
+  const c1 = countLevels(sentIds("de-en")), c2 = countLevels(sentIds("en-de"));
+  const levels = [[0, "All"], ...LEVELS.map(l => [l.id, `${l.icon} ${l.name}`])];
+  const list = SENTENCES.filter(s => !sentLevel || s.level === sentLevel);
+  const pre = sentDir === "en-de" ? "t:" : "s:";
+  return `<a class="back" href="#/words">‹ Words</a>
+  <div class="top"><div><h1>Sentences</h1><div class="sub">${SENTENCES.length} everyday sentences to translate, both ways</div></div></div>
+  <div class="card hero"><div class="row"><div class="grow"><h2>🗣️ Sentences test</h2><p>${c1[3] + c1[4]} known German → English · ${c2[3] + c2[4]} known English → German</p></div><div class="ring" style="--p:${knownPct(c1)}"><div>${knownPct(c1)}%</div></div></div>
+    <div class="btn-row"><button class="btn white" data-act="sent-test">Start a test</button></div></div>
+  <p class="muted small">Typed answers are accepted when they match one of the model translations (contractions like <i>I'm / I am</i> count either way, and so do ae/oe/ue/ss for ä/ö/ü/ß). If yours is different, you'll see the model answer with the differences marked, and you decide whether to count it.</p>
+  <div class="seg"><button class="${sentDir === "de-en" ? "on" : ""}" data-act="sdir" data-v="de-en">German → English</button><button class="${sentDir === "en-de" ? "on" : ""}" data-act="sdir" data-v="en-de">English → German</button></div>
+  <div class="chips">${levels.map(([k, n]) => `<button class="chip ${sentLevel === k ? "on" : ""}" data-act="slevel" data-v="${k}">${esc(n)}</button>`).join("")}</div>
+  ${sentLevel ? `<div class="card tight"><p class="small" style="margin:0 0 8px">${esc(LEVEL[sentLevel].sub)}</p>${stackBar(countLevels(sentIds(sentDir, sentLevel)))}${legend()}<div class="btn-row"><button class="btn small" data-act="learn-sent" data-l="${sentLevel}">Practise this level</button></div></div>` : legend()}
+  <div class="list">${list.map(s => `<div class="li"><i class="dot lv${S.level(pre + s.id)}"></i><div class="grow"><div class="t">${esc(sentDir === "de-en" ? s.de[0] : s.en[0])}</div><div class="s">${esc(sentDir === "de-en" ? s.en[0] : s.de[0])}</div></div></div>`).join("")}</div>`;
+}
+let scfg = { level: 0, dir: "de-en", mode: "mix", n: 10 };
+function drawSentConfig() {
+  const levels = [[0, "All levels"], ...LEVELS.map(l => [l.id, `${l.icon} ${l.name}`])];
+  const modes = [["mix", "Mix"], ["type", "Type"], ["mc", "Multiple choice"], ["flip", "Cards"]];
+  const ids = sentIds(scfg.dir, scfg.level);
+  $("#sheet-root").innerHTML = `<div class="sheet-bg" data-act="close-sheet"></div><div class="sheet"><div class="grab"></div>
+    <h2>Sentences test</h2>
+    <label class="sec">Level</label><div class="chips wrap">${levels.map(([k, l]) => `<button class="chip ${scfg.level === k ? "on" : ""}" data-act="scfg-l" data-v="${k}">${esc(l)}</button>`).join("")}</div>
+    <label class="sec">Direction</label><div class="chips wrap">${[["de-en", "German → English"], ["en-de", "English → German"]].map(([k, l]) => `<button class="chip ${scfg.dir === k ? "on" : ""}" data-act="scfg-d" data-v="${k}">${l}</button>`).join("")}</div>
+    <label class="sec">Mode</label><div class="chips wrap">${modes.map(([k, l]) => `<button class="chip ${scfg.mode === k ? "on" : ""}" data-act="scfg-m" data-v="${k}">${l}</button>`).join("")}</div>
+    <p class="muted small">${{ mix: "Multiple choice for new sentences, typing once you know them.", type: "Type the whole translation – if it differs from the model answer, you decide whether it counts.", mc: "Pick the right translation from four.", flip: "Translate in your head, reveal, then say if you got it." }[scfg.mode]}</p>
+    <label class="sec">Length</label><div class="chips wrap">${[10, 20, 40].map(n => `<button class="chip ${scfg.n === n ? "on" : ""}" data-act="scfg-n" data-v="${n}">${n}</button>`).join("")}</div>
+    <div style="height:16px"></div>
+    <button class="btn block" data-act="scfg-go">Start · ${Math.min(scfg.n, ids.length)} sentences</button></div>`;
+}
+function selfGrade(ok) {
+  const q = sess.queue[sess.i];
+  if (!q.retry) grade(q.item, ok);
+  $("#ans").classList.add(ok ? "ok" : "no");
+  document.querySelector(".selfgrade").outerHTML = `<button class="btn block" data-act="next" id="go" style="margin-top:12px">Continue</button>`;
+  $("#go").focus();
+}
+
 function viewProgress() {
   const items = S.all();
   const ids = Object.keys(items);
@@ -509,6 +618,9 @@ function viewProgress() {
   <div class="sec">Words</div>${legend()}
   <div class="list">${row("German → English · all 500", "#/words", wordIds("de-en"))}${row("English → German · all 500", "#/words", wordIds("en-de"))}
     ${BANDS.map((b, i) => row(`Top ${bandName(i)} (German → English)`, "#/words", wordIds("de-en", b))).join("")}</div>
+  <div class="sec">Sentences</div>
+  <div class="list">${row("German → English · all 240", "#/sentences", sentIds("de-en"))}${row("English → German · all 240", "#/sentences", sentIds("en-de"))}
+    ${LEVELS.map(l => row(`${l.icon} ${esc(l.name)} (German → English)`, "#/sentences", sentIds("de-en", l.id))).join("")}</div>
   <div class="sec">Tenses</div>
   <div class="list">${V.TENSES.map(t => row(t.name, `#/tense/${t.id}`, verbIds(ALL_VERBS, [t.id]))).join("")}</div>
   <div class="sec">Verbs</div>
@@ -674,6 +786,12 @@ function cardFront(item, mode) {
     return `<div class="qcard"><div class="tense">${c.lab} · ${c.q}</div><div class="sentence">${esc(c.ex).replace("___", '<span class="gap"></span>')}</div>
       <div class="person">${esc(detLab(item.det))} + ${esc(item.adj)} + ${n}</div>${dots}</div>`;
   }
+  if (isSent(item)) {
+    const L = LEVEL[item.s.level];
+    const txt = item.kind === "s" ? item.s.de[0] : item.s.en[0];
+    const hint = item.kind === "t" && item.s.hint ? `<div class="hint">use ${esc(item.s.hint)}</div>` : "";
+    return `<div class="qcard"><div class="tense">${item.kind === "s" ? "German → English" : "English → German"} · ${esc(L.name)}</div><div class="sentence">${esc(txt)}</div>${hint}${dots}</div>`;
+  }
   if (item.kind === "w") {
     return `<div class="qcard"><div class="tense">German → English · #${item.w.rank + 1}</div><div class="verb">${esc(item.w.de)}</div>${dots}</div>`;
   }
@@ -707,15 +825,15 @@ function drawCard() {
   } else if (mode === "flip") {
     body += `<div id="flip"><button class="btn block" data-act="reveal">Show the answer</button></div>`;
   } else {
-    body += `<input id="ans" class="answer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="${item.kind === "w" ? "In English" : "Your answer"}">
-      ${item.kind === "w" ? "" : `<div class="accents">${ACCENTS.map(c => `<button data-ins="${c}" tabindex="-1">${c}</button>`).join("")}</div>`}
+    body += `<input id="ans" class="answer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="${item.kind === "w" || item.kind === "s" ? "In English" : item.kind === "t" ? "In German" : "Your answer"}">
+      ${item.kind === "w" || item.kind === "s" ? "" : `<div class="accents">${ACCENTS.map(c => `<button data-ins="${c}" tabindex="-1">${c}</button>`).join("")}</div>`}
       <div id="fbslot"><button class="btn block" data-act="check">Check</button><div class="btn-row" style="justify-content:center"><button class="btn ghost small" data-act="dunno">I don't know</button></div></div>`;
   }
   $("#overlay").innerHTML = `<div class="practice">${head}<div class="pbody">${body}</div></div>`;
   const inp = $("#ans");
   if (inp) {
     inp.focus();
-    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); if (inp.readOnly) next(); else answer(inp.value); } });
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); if (inp.readOnly) { if ($("#go")) next(); } else answer(inp.value); } });
   }
 }
 
@@ -733,8 +851,9 @@ function feedbackHtml(item, result, given) {
   }
   if (item.kind === "x" && item.w.art && result === "ok") extra += `<div class="x">${esc(item.w.de)}</div>`;
   if (item.kind === "w" && result === "ok" && item.a.length > 1) extra += `<div class="x">${esc(item.w.en)}</div>`;
+  if (isSent(item) && item.a.length > 1) extra += `<div class="x">${result === "ok" ? "Also right" : "Or"}: ${item.a.slice(1, 3).map(esc).join(" · ")}</div>`;
   if (item.x) extra += `<div class="x">💡 ${esc(item.x)}</div>`;
-  const showRight = !(result === "ok" && (item.a.length === 1 || item.kind === "w" || item.kind === "x"));
+  const showRight = !(result === "ok" && (item.a.length === 1 || item.kind === "w" || item.kind === "x" || isSent(item)));
   return `<div class="fb ${cls}"><h3>${title}</h3>${showRight ? `<div class="right">${esc(item.d)}</div>` : ""}${extra}</div>`;
 }
 
@@ -756,6 +875,12 @@ function answer(val) {
   }
   const strict = S.settings().strict;
   const ok = r === "ok" || (r === "accent" && !strict);
+  if (isSent(item) && !ok) { // free translation: show the model answer and let the learner judge
+    const inp = $("#ans"); inp.readOnly = true;
+    $("#fbslot").innerHTML = sentFeedback(item, r, val) + `<div class="grid2 selfgrade" style="margin-top:12px"><button class="btn ghost" data-act="self-no">I was wrong</button><button class="btn" data-act="self-ok">Count it as right</button></div>`;
+    const acc = document.querySelector(".accents"); if (acc) acc.style.display = "none";
+    return;
+  }
   if (!q.retry) grade(item, ok);
   const inp = $("#ans"); inp.readOnly = true; inp.classList.add(ok ? "ok" : "no");
   $("#fbslot").innerHTML = feedbackHtml(item, r === "accent" && strict ? "no" : r, val) + `<button class="btn block" data-act="next" id="go" style="margin-top:12px">Continue</button>`;
@@ -798,6 +923,17 @@ const acts = {
   learn: el => { const t = el.dataset.t; startSession(chooseIds(verbIds(ALL_VERBS.slice(0, 25), [t]), 15), { title: V.TENSE[t].name }); },
   "learn-words": el => startSession(chooseIds(wordIds("de-en", BANDS[+el.dataset.b]), 15), { intro: false }),
   "words-test": () => { closeSheet(); drawWordsConfig(); },
+  "sent-test": () => { closeSheet(); drawSentConfig(); },
+  "learn-sent": el => startSession(chooseIds(sentIds(sentDir, +el.dataset.l), 10), { intro: false }),
+  sdir: el => { sentDir = el.dataset.v; render(); },
+  slevel: el => { sentLevel = +el.dataset.v; render(); },
+  "scfg-l": el => { scfg.level = +el.dataset.v; drawSentConfig(); },
+  "scfg-d": el => { scfg.dir = el.dataset.v; drawSentConfig(); },
+  "scfg-m": el => { scfg.mode = el.dataset.v; drawSentConfig(); },
+  "scfg-n": el => { scfg.n = +el.dataset.v; drawSentConfig(); },
+  "scfg-go": () => startSession(chooseIds(shuffle(sentIds(scfg.dir, scfg.level)), scfg.n), { mode: scfg.mode, intro: false }),
+  "self-ok": () => selfGrade(true),
+  "self-no": () => selfGrade(false),
   "level-check": () => startSession(BANDS.flatMap(b => shuffle(wordIds("de-en", b)).slice(0, 10)), { mode: "mc", intro: false, estimate: true }),
   custom: el => openConfig({ inf: el.dataset.inf || null, ...(el.dataset.t ? { tenses: [el.dataset.t] } : {}), ...(el.dataset.inf ? { tenses: ALL_TENSES.filter(t => V.conjugate(el.dataset.inf)[t]) } : {}) }),
   irregular: () => { cfg.scope = "irr"; openConfig({ tenses: ["pres", "prt", "perf", "imp"] }); },
@@ -840,7 +976,7 @@ const acts = {
   mc: el => {
     const q = sess.queue[sess.i], item = q.item;
     if (document.querySelector(".opt.ok, .opt.no")) return;
-    const isRight = v => (item.kind === "w" ? v === item.d : check(v, item.a) === "ok");
+    const isRight = v => (item.kind === "w" || isSent(item) ? v === item.d : check(v, item.a) === "ok");
     const ok = isRight(el.dataset.v);
     if (!q.retry) grade(item, ok);
     document.querySelectorAll(".opt").forEach(b => { if (isRight(b.dataset.v)) b.classList.add("ok"); else if (b === el) b.classList.add("no"); });

@@ -284,3 +284,6 @@ select.sel { width: 100%; font: inherit; font-size: 16px; padding: 12px; border-
   .tabbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--card); }
 }
 .tile.row { display: flex; }
+
+.fb mark.miss { background: rgba(232, 160, 60, .35); color: inherit; border-radius: 5px; padding: 0 3px; }
+.fb .right:has(mark), .fb .right.long { font-size: 19px; line-height: 1.45; }
